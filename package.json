@@ -1,0 +1,23 @@
+{
+  "name": "koppay-daily-rewards",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Claims the daily Rise of Castles web-store rewards (7-day calendar + points tasks) for a list of accounts.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsx src/server.ts",
+    "test": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "croner": "9.0.0",
+    "playwright": "1.49.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "tsx": "4.19.2",
+    "typescript": "5.7.2"
+  }
+}

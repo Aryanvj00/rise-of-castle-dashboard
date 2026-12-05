@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daily Rewards</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --text: #1d1c1a; --muted: #6d6a64; --line: #e4e1da;
+    --accent: #c8733a; --accent-ink: #fff; --ok: #2f7d4f; --ok-bg: #e6f3ea; --warn: #9a6a12; --warn-bg: #fbf1dc;
+    --err: #b3392f; --err-bg: #fbe7e4; --idle-bg: #eeece7; --shadow: 0 1px 2px rgb(0 0 0 / .05), 0 4px 16px rgb(0 0 0 / .04);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151412; --panel: #1f1d1a; --text: #edeae4; --muted: #9a958c; --line: #33302b;
+      --accent: #de8a4f; --accent-ink: #1b1209; --ok: #6cc28f; --ok-bg: #1d3326; --warn: #e2b35a; --warn-bg: #3a2f17;
+      --err: #f08a7f; --err-bg: #3d1f1b; --idle-bg: #2a2824; --shadow: none;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .spacer { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 7px 14px;
+           border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.small { padding: 4px 10px; font-size: 13px; }
+  button.danger { color: var(--err); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .stat .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .stat .value { font-size: 22px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .hint { color: var(--muted); font-size: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); margin-bottom: 20px; }
+  .panel-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .panel-head h2 { font-size: 15px; margin: 0; }
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 760px; }
+  th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  tr:last-child td { border-bottom: 0; }
+  tr.disabled td:not(:last-child) { opacity: .55; }
+  .id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
+  .name { color: var(--muted); font-size: 13px; }
+  .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .b-ok { background: var(--ok-bg); color: var(--ok); }
+  .b-warn { background: var(--warn-bg); color: var(--warn); }
+  .b-err { background: var(--err-bg); color: var(--err); }
+  .b-idle { background: var(--idle-bg); color: var(--muted); }
+  .detail { color: var(--muted); font-size: 12px; margin-top: 3px; max-width: 320px; }
+  .detail.err { color: var(--err); }
+  .actions { display: flex; gap: 6px; justify-content: flex-end; }
+  .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+  .switch { position: relative; width: 36px; height: 20px; display: inline-block; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; cursor: pointer; transition: .15s; }
+  .switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: #fff; border-radius: 50%; transition: .15s; }
+  .switch input:checked + span { background: var(--ok); }
+  .switch input:checked + span::after { transform: translateX(16px); }
+  .progress { padding: 14px 16px; }
+  .bar { height: 6px; background: var(--idle-bg); border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
+  .bar div { height: 100%; background: var(--accent); transition: width .4s; }
+  .spinner { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  details.run { border-bottom: 1px solid var(--line); }
+  details.run:last-child { border-bottom: 0; }
+  details.run summary { padding: 11px 16px; cursor: pointer; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; list-style: none; }
+  details.run summary::-webkit-details-marker { display: none; }
+  details.run summary::before { content: "▸"; color: var(--muted); }
+  details.run[open] summary::before { content: "▾"; }
+  .run-lines { padding: 0 16px 12px 36px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .run-lines div { padding: 2px 0; }
+  dialog { border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--panel); color: var(--text); width: min(420px, calc(100vw - 32px)); box-shadow: 0 20px 60px rgb(0 0 0 / .25); }
+  dialog::backdrop { background: rgb(0 0 0 / .4); }
+  dialog form { padding: 20px; display: grid; gap: 14px; }
+  dialog h3 { margin: 0; font-size: 17px; }
+  label.field { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=password] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  input[readonly] { background: transparent; border-style: dashed; color: var(--muted); }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .form-error { color: var(--err); font-size: 13px; min-height: 1em; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100vw - 32px); }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Daily Rewards</h1>
+      <div class="sub">Rise of Castles web store · calendar + points auto-claim</div>
+    </div>
+    <div class="spacer"></div>
+    <button id="add-btn">+ Add account</button>
+    <button id="claim-all-btn" class="primary">Claim all now</button>
+  </header>
+
+  <section class="stats">
+    <div class="stat"><div class="label">Accounts</div><div class="value" id="st-accounts">–</div><div class="hint" id="st-enabled"></div></div>
+    <div class="stat"><div class="label">Claimed today</div><div class="value" id="st-today">–</div><div class="hint">resets 00:00 UTC-2</div></div>
+    <div class="stat"><div class="label">Total points</div><div class="value" id="st-points">–</div><div class="hint">ROCs points, all accounts</div></div>
+    <div class="stat"><div class="label">Next auto-claim</div><div class="value" id="st-next" style="font-size:17px">–</div><div class="hint" id="st-next-hint"></div></div>
+  </section>
+
+  <section class="panel" id="progress-panel" hidden>
+    <div class="progress">
+      <div class="row"><span class="spinner" style="color:var(--accent)"></span><strong id="progress-title">Claiming…</strong><span class="spacer"></span><span class="sub" id="progress-count"></span></div>
+      <div class="bar"><div id="progress-bar" style="width:0%"></div></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Accounts</h2></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Account</th><th>Today</th><th>Points</th><th>Last run</th><th>Auto</th><th></th></tr></thead>
+        <tbody id="accounts"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="accounts-empty" hidden>No accounts yet. Click <strong>+ Add account</strong> to get started.</div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Recent runs</h2></div>
+    <div id="runs"></div>
+    <div class="empty" id="runs-empty" hidden>No runs yet.</div>
+  </section>
+</div>
+
+<dialog id="account-dialog">
+  <form method="dialog" id="account-form">
+    <h3 id="account-title">Add account</h3>
+    <label class="field">Player ID
+      <input type="text" name="id" required autocomplete="off" spellcheck="false" placeholder="e.g. RX6BBA53" pattern="[A-Za-z0-9]{4,24}">
+    </label>
+    <label class="field">Store password
+      <input type="password" name="pswd" autocomplete="new-password">
+    </label>
+    <label class="field">Label (optional)
+      <input type="text" name="label" maxlength="60" placeholder="e.g. Main, Farm 1">
+    </label>
+    <label class="row"><span class="switch"><input type="checkbox" name="enabled" checked><span></span></span> Include in daily auto-claim</label>
+    <div class="form-error" id="account-error"></div>
+    <div class="form-actions">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="delete-dialog">
+  <form method="dialog" id="delete-form">
+    <h3>Delete account?</h3>
+    <div id="delete-text"></div>
+    <div class="form-actions">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary" style="background:var(--err);border-color:var(--err)">Delete</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="key-dialog">
+  <form method="dialog" id="key-form">
+    <h3>API key required</h3>
+    <div class="sub">This server is protected with an API key (the <code>API_KEY</code> setting).</div>
+    <label class="field">API key <input type="password" name="key" required autocomplete="off"></label>
+    <div class="form-actions"><button type="submit" class="primary">Unlock</button></div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+const state = { accounts: [], status: null, runs: [], editing: null, deleting: null };
+
+// ---------- API ----------
+function apiKey() { try { return localStorage.getItem('apiKey') || ''; } catch { return ''; } }
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey() },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401) { openKeyDialog(); throw new Error('API key required'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ---------- helpers ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// The store's day runs on UTC-2.
+const storeDay = (t) => new Date(new Date(t).getTime() - 2 * 3600e3).toISOString().slice(0, 10);
+const isToday = (t) => t && storeDay(t) === storeDay(Date.now());
+function ago(t) {
+  const s = Math.round((Date.now() - new Date(t)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+const fmtTime = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+function toast(msg) {
+  const el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3500);
+}
+const TASK_NAMES = { Checkin: 'Check-in', Browse: 'Browse', Buy: 'Purchase', TotalRecharge: 'Top-up' };
+
+// ---------- render ----------
+function accountState(a) {
+  const run = state.status?.running;
+  if (run && run.accountIds.includes(a.id) && !run.results.some((r) => r.id === a.id)) {
+    const next = run.accountIds.find((id) => !run.results.some((r) => r.id === id));
+    return next === a.id
+      ? `<span class="badge b-warn"><span class="spinner"></span>Claiming…</span>`
+      : `<span class="badge b-idle">Queued</span>`;
+  }
+  const l = a.last;
+  if (!l) return `<span class="badge b-idle">Not run yet</span>`;
+  if (!l.ok) return `<span class="badge b-err">Failed</span>`;
+  if (l.calendar === 'ip-limit' && isToday(l.at)) return `<span class="badge b-err">IP limit</span>`;
+  if (l.pending && isToday(l.at)) return `<span class="badge b-warn">Pending</span>`;
+  if (isToday(l.at)) return `<span class="badge b-ok">✓ Claimed</span>`;
+  return `<span class="badge b-warn">Due</span>`;
+}
+
+function lastDetail(l) {
+  if (!l) return '<span class="sub">—</span>';
+  if (!l.ok) return `<div>${esc(ago(l.at))}</div><div class="detail err">${esc(l.error)}</div>`;
+  const parts = [];
+  const day = l.calendarDay ? ` (day ${l.calendarDay.claimed}/${l.calendarDay.total})` : '';
+  const cal = { claimed: 'Calendar ✓', 'not-open-yet': 'Calendar not open yet', 'ip-limit': 'Calendar refused: IP daily sign-in limit' }[l.calendar] || 'Calendar (already)';
+  parts.push(cal + day);
+  const r = state.status?.retry;
+  if (r && r.ids.includes(l.id)) parts.push(`retry ${r.attempt}/${r.max} at ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+  for (const t of l.claimedTasks) parts.push(`${TASK_NAMES[t.task] || t.task} +${t.points}`);
+  if (l.browse === 'visited-but-not-completed') parts.push('browse not counted');
+  return `<div>${esc(ago(l.at))}</div><div class="detail">${esc(parts.join(' · '))}</div>`;
+}
+
+function renderAccounts() {
+  const running = !!state.status?.running;
+  const rows = state.accounts.map((a) => `
+    <tr class="${a.enabled ? '' : 'disabled'}" data-id="${esc(a.id)}">
+      <td><div class="id">${esc(a.id)}</div><div class="name">${esc([a.label, a.last?.nickname].filter(Boolean).join(' · ') || '—')}</div></td>
+      <td>${accountState(a)}</td>
+      <td class="num">${a.last?.balance ?? '—'}</td>
+      <td>${lastDetail(a.last)}</td>
+      <td><label class="switch" title="Include in daily auto-claim"><input type="checkbox" data-action="toggle" ${a.enabled ? 'checked' : ''}><span></span></label></td>
+      <td><div class="actions">
+        <button class="small" data-action="claim" ${running ? 'disabled' : ''}>Claim</button>
+        <button class="small" data-action="edit">Edit</button>
+        <button class="small danger" data-action="delete" aria-label="Delete ${esc(a.id)}">✕</button>
+      </div></td>
+    </tr>`).join('');
+  $('#accounts').innerHTML = rows;
+  $('#accounts-empty').hidden = state.accounts.length > 0;
+
+  const enabled = state.accounts.filter((a) => a.enabled).length;
+  $('#st-accounts').textContent = state.accounts.length;
+  $('#st-enabled').textContent = `${enabled} in auto-claim`;
+  $('#st-today').textContent = `${state.accounts.filter((a) => a.last?.ok && !a.last.pending && isToday(a.last.at)).length} / ${state.accounts.length}`;
+  $('#st-points').textContent = state.accounts.reduce((sum, a) => sum + (a.last?.balance ?? 0), 0);
+}
+
+function renderStatus() {
+  const s = state.status;
+  const run = s?.running;
+  $('#claim-all-btn').disabled = !!run;
+  $('#progress-panel').hidden = !run;
+  if (run) {
+    const done = run.results.length;
+    $('#progress-title').textContent = `Claiming ${run.trigger === 'cron' ? '(scheduled)' : ''}…`;
+    $('#progress-count').textContent = `${done} / ${run.total} accounts`;
+    $('#progress-bar').style.width = `${(done / run.total) * 100}%`;
+  }
+  if (s?.cron?.nextRun) {
+    $('#st-next').textContent = fmtTime(s.cron.nextRun);
+    $('#st-next-hint').textContent = `cron "${s.cron.schedule}" · ${s.cron.timezone === 'Etc/GMT+2' ? 'UTC-2' : s.cron.timezone}`;
+  } else {
+    $('#st-next').textContent = 'Off';
+    $('#st-next-hint').textContent = 'CRON_SCHEDULE=off';
+  }
+}
+
+function renderRuns() {
+  $('#runs').innerHTML = state.runs.slice(0, 15).map((run) => {
+    const ok = run.results.filter((r) => r.ok).length;
+    const badge = run.error ? 'b-err' : ok === run.total ? 'b-ok' : ok === 0 ? 'b-err' : 'b-warn';
+    const lines = run.results.map((r) => r.ok
+      ? `<div>✓ ${esc(r.id)} · calendar ${esc(r.calendar)} · ${esc(r.claimedTasks.map((t) => `${TASK_NAMES[t.task] || t.task} +${t.points}`).join(', ') || 'no points ready')} · balance ${esc(r.balance)}</div>`
+      : `<div style="color:var(--err)">✗ ${esc(r.id)} · ${esc(r.error)}</div>`).join('');
+    return `<details class="run"><summary>
+        <span class="badge ${badge}">${ok}/${run.total} ok</span>
+        <span>${esc(new Date(run.startedAt).toLocaleString())}</span>
+        <span class="sub">${esc(run.trigger)}</span>
+      </summary><div class="run-lines">${lines || ''}${run.error ? `<div style="color:var(--err)">Run error: ${esc(run.error)}</div>` : ''}</div></details>`;
+  }).join('');
+  $('#runs-empty').hidden = state.runs.length > 0;
+}
+
+// ---------- data loading ----------
+let pollTimer;
+async function refresh() {
+  clearTimeout(pollTimer);
+  try {
+    const [accounts, status, runs] = await Promise.all([api('GET', '/api/accounts'), api('GET', '/api/status'), api('GET', '/api/history')]);
+    const wasRunning = !!state.status?.running;
+    Object.assign(state, { accounts, status, runs });
+    renderAccounts(); renderStatus(); renderRuns();
+    if (wasRunning && !status.running && runs[0]) {
+      const ok = runs[0].results.filter((r) => r.ok).length;
+      toast(`Run finished: ${ok}/${runs[0].total} accounts succeeded`);
+    }
+    pollTimer = setTimeout(refresh, status.running ? 2000 : 30000);
+  } catch (err) {
+    if (err.message !== 'API key required') toast(err.message);
+    pollTimer = setTimeout(refresh, 10000);
+  }
+}
+
+async function claim(ids) {
+  try {
+    await api('POST', '/api/claim', ids ? { ids } : {});
+    toast(ids ? `Claiming ${ids[0]}…` : 'Claiming all enabled accounts…');
+  } catch (err) { toast(err.message); }
+  refresh();
+}
+
+// ---------- dialogs ----------
+function openAccountDialog(account) {
+  state.editing = account || null;
+  const f = $('#account-form');
+  f.reset();
+  $('#account-title').textContent = account ? `Edit ${account.id}` : 'Add account';
+  f.id.value = account?.id || '';
+  f.id.readOnly = !!account;
+  f.pswd.required = !account;
+  f.pswd.placeholder = account ? 'Leave blank to keep current password' : '';
+  f.label.value = account?.label || '';
+  f.enabled.checked = account ? account.enabled : true;
+  $('#account-error').textContent = '';
+  $('#account-dialog').showModal();
+  (account ? f.pswd : f.id).focus();
+}
+
+$('#account-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { pswd: f.pswd.value, label: f.label.value, enabled: f.enabled.checked };
+  try {
+    if (state.editing) await api('PUT', `/api/accounts/${encodeURIComponent(state.editing.id)}`, body);
+    else await api('POST', '/api/accounts', { id: f.id.value, ...body });
+    $('#account-dialog').close();
+    toast(state.editing ? `Saved ${state.editing.id}` : `Added ${f.id.value.toUpperCase()}`);
+    refresh();
+  } catch (err) { $('#account-error').textContent = err.message; }
+});
+
+$('#delete-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = state.deleting;
+  try {
+    await api('DELETE', `/api/accounts/${encodeURIComponent(id)}`);
+    $('#delete-dialog').close();
+    toast(`Deleted ${id}`);
+    refresh();
+  } catch (err) { toast(err.message); }
+});
+
+function openKeyDialog() {
+  const d = $('#key-dialog');
+  if (!d.open) { $('#key-form').reset(); d.showModal(); }
+}
+$('#key-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try { localStorage.setItem('apiKey', e.target.key.value); } catch {}
+  $('#key-dialog').close();
+  refresh();
+});
+
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+
+// ---------- events ----------
+$('#add-btn').addEventListener('click', () => openAccountDialog());
+$('#claim-all-btn').addEventListener('click', () => claim());
+
+$('#accounts').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (!btn || btn.dataset.action === 'toggle') return;
+  const account = state.accounts.find((a) => a.id === btn.closest('tr').dataset.id);
+  if (btn.dataset.action === 'claim') claim([account.id]);
+  if (btn.dataset.action === 'edit') openAccountDialog(account);
+  if (btn.dataset.action === 'delete') {
+    state.deleting = account.id;
+    $('#delete-text').innerHTML = `This removes <strong class="id">${esc(account.id)}</strong> and its saved password from login.json.`;
+    $('#delete-dialog').showModal();
+  }
+});
+
+$('#accounts').addEventListener('change', async (e) => {
+  if (e.target.dataset.action !== 'toggle') return;
+  const id = e.target.closest('tr').dataset.id;
+  try {
+    await api('PUT', `/api/accounts/${encodeURIComponent(id)}`, { enabled: e.target.checked });
+    toast(`${id} ${e.target.checked ? 'included in' : 'excluded from'} auto-claim`);
+  } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
+  refresh();
+});
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+refresh();
+</script>
+</body>
+</html>
