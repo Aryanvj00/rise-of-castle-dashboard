@@ -71,6 +71,7 @@ export class KopClient {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) throw new Error(`${method} ${path} failed: HTTP ${res.status}`);

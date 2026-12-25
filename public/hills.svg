@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 120" fill="none">
+ <defs>
+  <radialGradient id="dawn"><stop stop-color="#ffbb74" stop-opacity=".56"/><stop offset=".43" stop-color="#f79774" stop-opacity=".22"/><stop offset="1" stop-color="#628fc6" stop-opacity="0"/></radialGradient>
+  <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffe4a0"/><stop offset="1" stop-color="#fa9570"/></linearGradient>
+  <g id="pine"><path d="M0 0l-4 11 2-1-5 10 4-2-5 11h16L3 18l4 2-5-10 2 1z"/></g>
+ </defs>
+ <ellipse cx="529" cy="73" rx="378" ry="109" fill="url(#dawn)"/>
+ <circle cx="528" cy="70" r="34" fill="url(#sun)"/>
+ <path fill="#ffdb98" opacity=".35" d="M358 51h110l-28-2-6-2-14 1-4-2-16 3-28 1zm204 6h98l-19-2h-24l-9-2-5 1-6-1-11 2z"/>
+ <path fill="#566b85" d="M0 86l140-15 76-31 14 6 22-10 88 40 58-18 15 3 32-16 41 26 16-7 34 13 32-12 11 5 49-24 28 12 60-30 70 36 83-13 71 40v29H0z"/>
+ <path fill="#ffceb0" opacity=".56" d="M445 45l-8 11 7-4 9 8-1-5 21 9zm183 1-26 14 19-6 8 4-3-8 13 2zm88-18-43 22 29-9 2 5 9-11 14 9z"/>
+ <path fill="#34556a" d="M0 70l142-34 77 28 50-10 55 18 37-6 81 22 43-14 35 10 80-7 96-25 73 14 60-30 111 42v42H0z"/>
+ <g fill="#203e52">
+  <path d="M0 56l179 11 83-20 46 16 66 9 35 12 87 12 67-7 26-13 29-3 24-7 65 6 80-23 61 20 92-23v74H0z"/>
+  <path d="M607 77V49h9v7h7V41h10v13h6V28h12v27h7v-9h10v19h8V53h8v22z"/>
+  <path d="M605 49l6-12 7 12m3-8 7-16 7 16m2-13 8-20 8 20m3 18 7-14 7 14m5 7 5-10 6 10"/>
+  <path stroke="#203e52" d="M645 10V3m-17 25v-9"/>
+  <path fill="#ffad71" d="M645 3l15 2-15 3zm-17 16 9 1-9 3zm-1 27h2v4h-2zm16-12h2v5h-2zm5 0h1v5h-1zm14 16h2v4h-2z"/>
+  <use href="#pine" x="388" y="58"/><use href="#pine" x="399" y="64"/><use href="#pine" x="586" y="59"/><use href="#pine" x="596" y="52"/>
+ </g>
+ <g fill="#132a3d"><path d="M0 61l218-10 95 14 92 26 41-1 72 13 97-10 36-12 46-4 54-16 76 8 113-23v74H0z"/>
+ <use href="#pine" x="324" y="40"/><use href="#pine" x="337" y="52"/><use href="#pine" x="303" y="44"/><use href="#pine" x="709" y="48"/><use href="#pine" x="720" y="40"/><use href="#pine" x="738" y="46"/></g>
+ <path d="M464 39q5-2 9 3 1-6 8-7m-28-5q4-1 7 2 1-4 6-5m85 19q3-2 6 1 1-4 6-5" stroke="#242e3a" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

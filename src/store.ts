@@ -1,12 +1,6 @@
-// File-backed storage: accounts live in login.json, claim history in data/history.json.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { loadAccounts, type Account, type AccountResult } from './claim.js';
-
-export const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE ?? './login.json';
-export const HISTORY_FILE = process.env.HISTORY_FILE ?? './data/history.json';
-const MAX_RUNS = 30;
-
+import type { Profile } from './users.js';
+import type { Account, AccountResult } from './claim.js';
+import { transaction, scope, readDoc, writeDoc, type Kind } from './database.js';
 export interface RunRecord {
   id: string;
   trigger: string;
@@ -17,79 +11,74 @@ export interface RunRecord {
   results: AccountResult[];
   error?: string;
 }
-
 interface History {
-  runs: RunRecord[]; // newest first
-  last: Record<string, AccountResult>; // latest result per account id
+  runs: RunRecord[];
+  last: Record<string, AccountResult>;
+}
+export interface Plan {
+  revision: number;
+  data: Record<string, unknown>;
 }
 
-// Serialize all read-modify-write operations so concurrent requests can't clobber each other.
-let queue: Promise<unknown> = Promise.resolve();
-function exclusive<T>(fn: () => Promise<T>): Promise<T> {
-  const p = queue.then(fn);
-  queue = p.catch(() => {});
-  return p;
-}
+export class Store {
+  constructor(private readonly owner: Profile) {}
+  private doc<T>(kind: Kind, empty: T, edit?: (data: T) => void) {
+    return transaction(async (c) => {
+      const id = this.owner.id;
+      await scope(c, id);
+      // Serialize mutations even before the first document exists.
+      if (edit) await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [id + '/' + kind]);
+      const data = await readDoc(c, id, kind, empty);
+      if (edit) {
+        edit(data);
+        await writeDoc(c, id, kind, data);
+      }
+      return data;
+    });
+  }
+  readAccounts() {
+    return this.doc<Account[]>('accounts', []);
+  }
+  async updateAccounts(change: (accounts: Account[]) => void) {
+    await this.doc<Account[]>('accounts', [], change);
+  }
+  readHistory() {
+    return this.doc<History>('history', { runs: [], last: {} });
+  }
+  private async updateHistory(change: (h: History) => void) {
+    await this.doc<History>('history', { runs: [], last: {} }, change);
+  }
+  recordResult(result: AccountResult) {
+    return this.updateHistory((h) => {
+      h.last[result.id] = result;
+    });
+  }
+  recordRun(run: RunRecord) {
+    return this.updateHistory((h) => {
+      h.runs = [run, ...h.runs.filter((r) => r.id !== run.id)].slice(0, 30);
+    });
+  }
+  forgetAccount(id: string) {
+    return this.updateHistory((h) => {
+      delete h.last[id];
+    });
+  }
 
-const isMissing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === 'ENOENT';
-
-async function writeJson(file: string, value: unknown) {
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
-}
-
-// ---- accounts ----
-
-export async function readAccounts(): Promise<Account[]> {
-  try {
-    return await loadAccounts(ACCOUNTS_FILE);
-  } catch (err) {
-    if (isMissing(err)) return [];
-    throw err;
+  readPlan() {
+    return this.doc<Plan>('plan', { revision: 0, data: {} });
+  }
+  async updatePlan(plan: Plan) {
+    const stale = new Error('stale');
+    try {
+      const result = await this.doc<Plan>('plan', { revision: 0, data: {} }, (old) => {
+        if (old.revision !== plan.revision) throw stale;
+        old.revision++;
+        old.data = plan.data;
+      });
+      return result.revision;
+    } catch (e) {
+      if (e === stale) return null;
+      throw e;
+    }
   }
 }
-
-/** Applies `change` to the account list and saves it. */
-export function updateAccounts<T>(change: (accounts: Account[]) => T): Promise<T> {
-  return exclusive(async () => {
-    const accounts = await readAccounts();
-    const result = change(accounts);
-    await writeJson(ACCOUNTS_FILE, accounts);
-    return result;
-  });
-}
-
-// ---- history ----
-
-export async function readHistory(): Promise<History> {
-  try {
-    const h = JSON.parse(await readFile(HISTORY_FILE, 'utf8')) as Partial<History>;
-    return { runs: h.runs ?? [], last: h.last ?? {} };
-  } catch (err) {
-    if (isMissing(err)) return { runs: [], last: {} };
-    throw err;
-  }
-}
-
-function updateHistory(change: (h: History) => void): Promise<void> {
-  return exclusive(async () => {
-    const h = await readHistory();
-    change(h);
-    await writeJson(HISTORY_FILE, h);
-  });
-}
-
-export const recordResult = (r: AccountResult) =>
-  updateHistory((h) => {
-    h.last[r.id] = r;
-  });
-
-export const recordRun = (run: RunRecord) =>
-  updateHistory((h) => {
-    h.runs = [run, ...h.runs.filter((x) => x.id !== run.id)].slice(0, MAX_RUNS);
-  });
-
-export const forgetAccount = (id: string) =>
-  updateHistory((h) => {
-    delete h.last[id];
-  });

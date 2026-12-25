@@ -1,263 +1,232 @@
-// Long-running service: web dashboard + REST API + daily cron job.
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { profiles, register, type Profile } from './users.js';
+import { pool, checkKey } from './database.js';
+import { Access } from './access.js';
+import { adminPanel } from './admin.js';
+import { createServer, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { timingSafeEqual } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { Cron } from 'croner';
-import { isEnabled, log, type Account, type AccountResult } from './claim.js';
-import { ClaimInProgressError, currentRun, startRun } from './runner.js';
-import { forgetAccount, readAccounts, readHistory, updateAccounts } from './store.js';
+import { isEnabled, log, type Account } from './claim.js';
+import { Runner, ClaimInProgressError } from './runner.js';
+import { Store } from './store.js';
+import { applyFields, HttpError, readBody, publicRun, publicAccounts } from './http.js';
 
-const PORT = Number(process.env.PORT ?? 7900);
-const HOST = process.env.HOST ?? '127.0.0.1';
-const API_KEY = process.env.API_KEY;
-// Default: 00:45 daily in UTC-2. Points tasks reset at 00:00 UTC-2, but the calendar reward opens a bit
-// later (seen between 00:15 and 00:37), so run after that; pending accounts are retried anyway. "off" disables it.
-const CRON_SCHEDULE = process.env.CRON_SCHEDULE ?? '45 0 * * *';
-const CRON_TIMEZONE = process.env.CRON_TIMEZONE ?? 'Etc/GMT+2';
-const UI_FILE = new URL('../public/index.html', import.meta.url);
+const port = Number(process.env.PORT ?? 7900);
+const host = process.env.HOST ?? '127.0.0.1';
+const schedule = process.env.CRON_SCHEDULE ?? '45 0 * * *';
+const timezone = process.env.CRON_TIMEZONE ?? 'Etc/GMT+2';
+const assets: Record<string, string> = {
+  '/': 'text/html',
+  '/index.html': 'text/html',
+  '/style.css': 'text/css',
+  '/app.js': 'text/javascript',
+  '/support.js': 'text/javascript',
+  '/rewards.js': 'text/javascript',
+  '/atlas.js': 'text/javascript',
+  '/math.js': 'text/javascript',
+  '/research.js': 'text/javascript',
+  '/research-data.js': 'text/javascript',
+  '/roster.json': 'application/json',
+  '/hills.svg': 'image/svg+xml',
+  '/castle.svg': 'image/svg+xml',
+};
 
-const ID_PATTERN = /^[A-Za-z0-9]{4,24}$/;
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
+function send(res: ServerResponse, code: number, data: unknown) {
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
 }
 
-// ---- cron + automatic retries ----
-// The calendar reward can open a little later than the cron time, and the network can hiccup.
-// Accounts that come back pending (or failed for a non-login reason) are retried every
-// RETRY_MINUTES, up to RETRY_MAX times.
-const RETRY_MINUTES = Number(process.env.RETRY_MINUTES ?? 30);
-const RETRY_MAX = Number(process.env.RETRY_MAX ?? 8);
-let retry: { at: string; ids: string[]; attempt: number; timer: NodeJS.Timeout } | null = null;
-
-const needsRetry = (r: AccountResult) =>
-  r.pending || (!r.ok && !/Login failed|user does not exist/i.test(r.error ?? ''));
-
-function scheduleRetry(ids: string[], attempt: number, delayMinutes = RETRY_MINUTES) {
-  if (retry) clearTimeout(retry.timer);
-  retry = null;
-  if (ids.length === 0) return;
-  if (attempt > RETRY_MAX) {
-    log(`retry: giving up on ${ids.join(', ')} after ${RETRY_MAX} retries`);
-    return;
+// No profile or path supplied by a client is ever used to choose a store.
+export function createApp(factory = (owner: Profile) => new Runner(new Store(owner))) {
+  const access = new Access();
+  const runners = new Map<string, Runner>();
+  function runnerFor(user: Profile) {
+    if (!runners.has(user.id)) runners.set(user.id, factory(user));
+    return runners.get(user.id)!;
   }
-  const at = new Date(Date.now() + delayMinutes * 60_000);
-  const timer = setTimeout(() => runScheduled(`retry ${attempt}/${RETRY_MAX}`, ids, attempt), at.getTime() - Date.now());
-  retry = { at: at.toISOString(), ids, attempt, timer };
-  log(`retry ${attempt}/${RETRY_MAX} for ${ids.join(', ')} at ${retry.at}`);
-}
+  async function daily() {
+    for (const owner of await profiles()) await runnerFor(owner).scheduled();
+  }
+  const job =
+    schedule === 'off'
+      ? undefined
+      : new Cron(schedule, { timezone, protect: true, catch: () => log('Scheduled job interrupted') }, daily);
 
-async function runScheduled(trigger: string, ids: string[] | null, attempt: number) {
-  try {
-    const all = (await readAccounts()).filter(isEnabled);
-    const accounts = ids ? all.filter((a) => ids.includes(a.id)) : all;
-    if (accounts.length === 0) return scheduleRetry([], attempt);
-    const run = await startRun(accounts, trigger).done;
-    scheduleRetry(run.results.filter(needsRetry).map((r) => r.id), attempt + 1);
-  } catch (err) {
-    if (err instanceof ClaimInProgressError) {
-      // A manual run is going on; try again shortly with the same set.
-      return scheduleRetry(ids ?? (await readAccounts()).filter(isEnabled).map((a) => a.id), attempt, 5);
+  const server = createServer(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'no-referrer');
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'self'; img-src 'self' https://rocmeta.com; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+    try {
+      res.setHeader('x-frame-options', 'DENY');
+      res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+      const proto = String(req.headers['x-forwarded-proto'] || '')
+        .split(',')
+        .at(-1)
+        ?.trim();
+      if (proto && proto !== 'https') throw new HttpError(403, 'Use HTTPS.');
+      if (proto === 'https') res.setHeader('strict-transport-security', 'max-age=31536000');
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const path = url.pathname;
+      const method = req.method;
+      if (method === 'GET' && Object.hasOwn(assets, path)) {
+        const file = new URL('../public' + (path === '/' ? '/index.html' : path), import.meta.url);
+        const body = await readFile(file);
+        if (
+          (path === '/' || path === '/index.html') &&
+          !String(req.headers['sec-purpose'] || req.headers.purpose).includes('prefetch')
+        )
+          await pool.query('SELECT ledger.visit()');
+        res.writeHead(200, { 'content-type': assets[path] + '; charset=utf-8' });
+        return res.end(body);
+      }
+      if (method === 'GET' && path === '/health') {
+        await pool.query('SELECT 1');
+        return send(res, 200, { ok: true });
+      }
+      if (req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Request refused.');
+      if (
+        (method === 'POST' || method === 'PUT') &&
+        !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')
+      )
+        throw new HttpError(415, 'Expected JSON.');
+      if (method === 'POST' && path === '/api/session')
+        return send(res, 200, await access.login(req, res, proto === 'https'));
+      const logout = method === 'DELETE' && path === '/api/session';
+      const user = await access.authenticate(req, res, proto === 'https', logout);
+      if (logout) return send(res, 200, { ok: true });
+      const canAddUser = user.admin;
+      if (path === '/manage' || path === '/manage/create') {
+        if (!user.admin) throw new HttpError(403, 'Admin access required.');
+        if (method !== 'POST') throw new HttpError(405, 'Use the Admin tab.');
+        if (path === '/manage') {
+          const html = await adminPanel(user);
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          return res.end(html);
+        }
+        const body = await readBody(req);
+        if (
+          typeof body.name !== 'string' ||
+          typeof body.digest !== 'string' ||
+          Object.keys(body).length !== 2
+        )
+          throw new HttpError(400, 'Invalid profile.');
+        await register(user, body.name, body.digest);
+        return send(res, 201, { ok: true });
+      }
+      const runner = runnerFor(user),
+        store = runner.store;
+      if (method === 'GET') {
+        if (path === '/api/me') return send(res, 200, { name: user.name, canAddUser });
+        if (path === '/api/accounts') return send(res, 200, await publicAccounts(store));
+        if (path === '/api/history') return send(res, 200, (await store.readHistory()).runs.map(publicRun));
+        if (path === '/api/plan') return send(res, 200, await store.readPlan());
+        if (path === '/api/status')
+          return send(res, 200, {
+            running: runner.current ? publicRun(runner.current) : null,
+            retry: runner.retry,
+            cron: job ? { schedule, timezone, nextRun: job.nextRun()?.toISOString() ?? null } : null,
+          });
+      }
+      if (method === 'PUT' && path === '/api/plan') {
+        const { revision, data } = await readBody(req);
+        if (
+          typeof revision !== 'number' ||
+          !Number.isSafeInteger(revision) ||
+          !data ||
+          typeof data !== 'object' ||
+          Array.isArray(data)
+        )
+          throw new HttpError(400, 'Invalid planner data.');
+        const next = await store.updatePlan({ revision, data: data as Record<string, unknown> });
+        if (next === null)
+          throw new HttpError(409, 'Another tab saved changes. Reload to get the latest plan.');
+        return send(res, 200, { revision: next });
+      }
+      if (method === 'POST' && path === '/api/accounts') {
+        const body = await readBody(req);
+        const id = typeof body.id === 'string' ? body.id.trim().toUpperCase() : '';
+        if (!/^[A-Z0-9]{4,24}$/.test(id))
+          throw new HttpError(400, 'Use 4–24 letters or numbers for the player ID.');
+        if (!body.pswd || typeof body.pswd !== 'string') throw new HttpError(400, 'Password is required.');
+        await store.updateAccounts((accounts) => {
+          if (accounts.some((a) => a.id === id))
+            throw new HttpError(409, 'This player is already in your account list.');
+          const account: Account = { id, pswd: '' };
+          applyFields(account, body);
+          accounts.push(account);
+        });
+        return send(res, 201, { id });
+      }
+      const single = path.match(/^\/api\/accounts\/([a-zA-Z0-9]{4,24})(\/claim)?$/);
+      if (single && !single[2] && (method === 'PUT' || method === 'DELETE')) {
+        const id = single[1];
+        const body = method === 'PUT' ? await readBody(req) : {};
+        await store.updateAccounts((accounts) => {
+          const i = accounts.findIndex((a) => a.id === id);
+          if (i < 0) throw new HttpError(404, 'Player not found.');
+          if (method === 'PUT') applyFields(accounts[i], body);
+          else {
+            if (runner.current?.accountIds.includes(id))
+              throw new HttpError(409, 'Wait for the claim to finish.');
+            accounts.splice(i, 1);
+          }
+        });
+        if (method === 'DELETE') {
+          await store.forgetAccount(id);
+          if (runner.retry?.ids.includes(id))
+            runner.schedule(
+              runner.retry.ids.filter((x) => x !== id),
+              runner.retry.attempt,
+            );
+        }
+        return send(res, 200, { id });
+      }
+      if (method === 'POST' && (path === '/api/claim' || single?.[2])) {
+        const requested = single ? [single[1]] : (await readBody(req)).ids;
+        const accounts = await store.readAccounts();
+        if (
+          requested !== undefined &&
+          (!Array.isArray(requested) ||
+            !requested.length ||
+            requested.some((id) => typeof id !== 'string' || !accounts.some((a) => a.id === id)))
+        )
+          throw new HttpError(404, 'No matching player in your profile.');
+        const selected = Array.isArray(requested)
+          ? accounts.filter((a) => requested.includes(a.id))
+          : accounts.filter(isEnabled);
+        if (!selected.length) throw new HttpError(400, 'No enabled accounts.');
+        const { run, done } = runner.start(selected, 'manual');
+        return url.searchParams.has('wait')
+          ? send(res, 200, publicRun(await done))
+          : send(res, 202, publicRun(run));
+      }
+      send(res, 404, { error: 'Not found' });
+    } catch (e) {
+      if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+      if (e instanceof ClaimInProgressError) return send(res, 409, { error: e.message });
+      log('Request failed. Check service and database health.');
+      send(res, 500, { error: 'Could not complete the request.' });
     }
-    log(`${trigger}: failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-const job =
-  CRON_SCHEDULE === 'off'
-    ? undefined
-    : new Cron(CRON_SCHEDULE, { timezone: CRON_TIMEZONE, protect: true }, () => runScheduled('cron', null, 1));
-
-// ---- helpers ----
-function send(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-function authorized(req: IncomingMessage): boolean {
-  if (!API_KEY) return true;
-  const given = Buffer.from(String(req.headers['x-api-key'] ?? ''));
-  const expected = Buffer.from(API_KEY);
-  return given.length === expected.length && timingSafeEqual(given, expected);
-}
-
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  let body = '';
-  for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 64_000) throw new HttpError(413, 'Request body too large');
-  }
-  if (!body.trim()) return {};
-  try {
-    const parsed = JSON.parse(body);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-  } catch {}
-  throw new HttpError(400, 'Body must be a JSON object');
-}
-
-/** Never send passwords to the browser. */
-async function publicAccounts() {
-  const [accounts, history] = await Promise.all([readAccounts(), readHistory()]);
-  return accounts.map((a) => ({
-    id: a.id,
-    label: a.label ?? '',
-    enabled: isEnabled(a),
-    country: a.country ?? '',
-    last: history.last[a.id] ?? null,
-  }));
-}
-
-function applyFields(account: Account, body: Record<string, unknown>) {
-  if (body.pswd !== undefined && body.pswd !== '') {
-    if (typeof body.pswd !== 'string' || body.pswd.length > 100) throw new HttpError(400, 'Invalid password');
-    account.pswd = body.pswd;
-  }
-  if (body.label !== undefined) {
-    if (typeof body.label !== 'string' || body.label.length > 60) throw new HttpError(400, 'Label must be ≤ 60 characters');
-    if (body.label.trim()) account.label = body.label.trim();
-    else delete account.label;
-  }
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') throw new HttpError(400, '"enabled" must be true or false');
-    if (body.enabled) delete account.enabled;
-    else account.enabled = false;
-  }
-}
-
-async function startClaim(ids: string[] | undefined, trigger: string, wait: boolean) {
-  const all = await readAccounts();
-  const accounts = ids ? all.filter((a) => ids.includes(a.id)) : all.filter(isEnabled);
-  if (accounts.length === 0) throw new HttpError(400, ids ? 'No matching accounts' : 'No enabled accounts');
-  const { run, done } = startRun(accounts, trigger);
-  // Fold this run's outcome into the pending retry list (drop accounts it fixed, add ones still pending).
-  const settled = done.then((r) => {
-    const ranIds = new Set(r.accountIds);
-    const stillPending = r.results.filter(needsRetry).map((x) => x.id);
-    const others = (retry?.ids ?? []).filter((id) => !ranIds.has(id));
-    const ids = [...new Set([...others, ...stillPending])];
-    if (ids.join() !== (retry?.ids ?? []).join()) scheduleRetry(ids, retry?.attempt ?? 1);
-    return r;
   });
-  return wait ? await settled : run;
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
+  server.on('close', () => {
+    job?.stop();
+    for (const runner of runners.values()) runner.schedule([], 1);
+  });
+  return { server, daily };
 }
 
-// ---- routes ----
-type Handler = (req: IncomingMessage, params: string[], url: URL) => Promise<[number, unknown]>;
-const routes: [string, RegExp, Handler][] = [
-  [
-    'GET',
-    /^\/api\/status$/,
-    async () => [
-      200,
-      {
-        running: currentRun(),
-        retry: retry ? { at: retry.at, ids: retry.ids, attempt: retry.attempt, max: RETRY_MAX } : null,
-        cron: job
-          ? { schedule: CRON_SCHEDULE, timezone: CRON_TIMEZONE, nextRun: job.nextRun()?.toISOString() ?? null }
-          : null,
-      },
-    ],
-  ],
-  ['GET', /^\/api\/accounts$/, async () => [200, await publicAccounts()]],
-  [
-    'POST',
-    /^\/api\/accounts$/,
-    async (req) => {
-      const body = await readBody(req);
-      const id = typeof body.id === 'string' ? body.id.trim().toUpperCase() : '';
-      if (!ID_PATTERN.test(id)) throw new HttpError(400, 'Player ID must be 4–24 letters/numbers');
-      if (typeof body.pswd !== 'string' || !body.pswd) throw new HttpError(400, 'Password is required');
-      await updateAccounts((accounts) => {
-        if (accounts.some((a) => a.id === id)) throw new HttpError(409, `${id} already exists`);
-        const account: Account = { id, pswd: '' };
-        applyFields(account, body);
-        accounts.push(account);
-      });
-      return [201, { id }];
-    },
-  ],
-  [
-    'PUT',
-    /^\/api\/accounts\/([^/]+)$/,
-    async (req, [id]) => {
-      const body = await readBody(req);
-      await updateAccounts((accounts) => {
-        const account = accounts.find((a) => a.id === id);
-        if (!account) throw new HttpError(404, `${id} not found`);
-        applyFields(account, body);
-      });
-      return [200, { id }];
-    },
-  ],
-  [
-    'DELETE',
-    /^\/api\/accounts\/([^/]+)$/,
-    async (_req, [id]) => {
-      await updateAccounts((accounts) => {
-        const i = accounts.findIndex((a) => a.id === id);
-        if (i < 0) throw new HttpError(404, `${id} not found`);
-        accounts.splice(i, 1);
-      });
-      await forgetAccount(id);
-      return [200, { id }];
-    },
-  ],
-  // Claim all enabled accounts (or body {"ids": [...]}). Add ?wait=1 to block until finished.
-  [
-    'POST',
-    /^\/api\/claim$/,
-    async (req, _p, url) => {
-      const body = await readBody(req);
-      const ids = Array.isArray(body.ids) ? body.ids.map(String) : undefined;
-      const wait = url.searchParams.has('wait');
-      return [wait ? 200 : 202, await startClaim(ids, 'manual', wait)];
-    },
-  ],
-  [
-    'POST',
-    /^\/api\/accounts\/([^/]+)\/claim$/,
-    async (_req, [id], url) => {
-      const wait = url.searchParams.has('wait');
-      return [wait ? 200 : 202, await startClaim([id], 'manual', wait)];
-    },
-  ],
-  ['GET', /^\/api\/history$/, async () => [200, (await readHistory()).runs]],
-];
-
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://localhost');
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      return res.end(await readFile(UI_FILE));
-    }
-    if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
-
-    for (const [method, pattern, handler] of routes) {
-      const match = url.pathname.match(pattern);
-      if (!match || req.method !== method) continue;
-      if (!authorized(req)) return send(res, 401, { error: 'Missing or wrong API key' });
-      const [status, body] = await handler(req, match.slice(1).map(decodeURIComponent), url);
-      return send(res, status, body);
-    }
-    send(res, 404, { error: 'Not found' });
-  } catch (err) {
-    if (err instanceof HttpError) return send(res, err.status, { error: err.message });
-    if (err instanceof ClaimInProgressError) return send(res, 409, { error: err.message });
-    log(`API error: ${err instanceof Error ? err.stack : String(err)}`);
-    send(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    await checkKey();
+  } catch {
+    console.error('Cannot verify database credentials.');
+    process.exit(1);
   }
-});
-
-server.listen(PORT, HOST, () => {
-  log(`Dashboard: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
-  if (!API_KEY && HOST !== '127.0.0.1' && HOST !== 'localhost') {
-    log('WARNING: reachable from outside without API_KEY — anyone who can reach it can manage accounts');
-  }
-  log(job ? `Cron "${CRON_SCHEDULE}" (${CRON_TIMEZONE}), next run: ${job.nextRun()?.toISOString()}` : 'Cron disabled');
-});
+  createApp().server.listen(port, host, () => log('Castle dashboard at http://' + host + ':' + port));
+}

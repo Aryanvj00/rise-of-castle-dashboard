@@ -1,10 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, type Browser } from 'playwright';
 import { visitStorePage } from './browse.js';
 import { CalendarDay, KopClient, TaskStatus, type PointsTask } from './kop.js';
 
-/** One entry of login.json: { "id": "RX6BBA53", "pswd": "...", "label"?: "...", "enabled"?: false } */
 export interface Account {
   id: string;
   pswd: string;
@@ -54,10 +52,6 @@ export function parseAccounts(raw: unknown, source: string): Account[] {
   });
 }
 
-export async function loadAccounts(file: string): Promise<Account[]> {
-  return parseAccounts(JSON.parse(await readFile(file, 'utf8')), file);
-}
-
 const findTask = (tasks: PointsTask[], type: string) => tasks.find((t) => t.task_type === type);
 
 async function claimAccount(account: Account, browser: Browser): Promise<AccountResult> {
@@ -71,7 +65,9 @@ async function claimAccount(account: Account, browser: Browser): Promise<Account
     // the calendar details (free to read) mark it with status 1. If the details can't be read, try anyway.
     const before = await client.calendarDays();
     result.calendar =
-      before.length === 0 || before.includes(CalendarDay.Available) ? await client.claimCalendar() : 'already-claimed';
+      before.length === 0 || before.includes(CalendarDay.Available)
+        ? await client.claimCalendar()
+        : 'already-claimed';
     // Give the server a moment to unlock the Check-in points task after a calendar claim.
     if (result.calendar === 'claimed') await sleep(2_000);
 
@@ -105,12 +101,19 @@ async function claimAccount(account: Account, browser: Browser): Promise<Account
     }
 
     const days = await client.calendarDays();
-    if (days.length) result.calendarDay = { claimed: days.filter((s) => s === CalendarDay.Claimed).length, total: days.length };
+    if (days.length)
+      result.calendarDay = {
+        claimed: days.filter((s) => s === CalendarDay.Claimed).length,
+        total: days.length,
+      };
 
     result.balance = await client.pointsBalance();
     result.ok = true;
   } catch (err) {
-    result.error = err instanceof Error ? err.message : String(err);
+    result.error =
+      err instanceof Error && /Login failed|user does not exist/i.test(err.message)
+        ? 'Login failed. Check account credentials.'
+        : 'Reward service unavailable. Try again later.';
   }
   result.at = new Date().toISOString();
   return result;

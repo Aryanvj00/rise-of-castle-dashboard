@@ -1,25 +1,22 @@
+# Optional deployment with the same local PostgreSQL socket and Linux UID as the systemd service.
 services:
   daily-rewards:
     build: .
     restart: unless-stopped
     init: true
+    user: "${LEDGER_UID:?use the castleledger uid}:${LEDGER_GID:?use the castleledger gid}"
     environment:
       HOST: "0.0.0.0"
+      HOME: /tmp
       PORT: "7900"
-      API_KEY: "${API_KEY:?set API_KEY in .env}"
-      # 00:45 every day in UTC-2: after the calendar reward opens (it opens ~15–40 min after the
-      # 00:00 UTC-2 points reset). Accounts still pending are retried every RETRY_MINUTES.
-      CRON_SCHEDULE: "45 0 * * *"
-      CRON_TIMEZONE: "Etc/GMT+2"
-      RETRY_MINUTES: "30"
-      RETRY_MAX: "8"
-      ACCOUNTS_FILE: "/app/data/login.json"
-      HISTORY_FILE: "/app/data/history.json"
+      PGDATABASE: castleledger
+      CREDENTIALS_DIRECTORY: /run/secrets
     ports:
-      # 172.17.0.1 = Docker bridge on the host: reachable by the reverse proxy, not from the internet.
-      - "172.17.0.1:7900:7900"
+      - "127.0.0.1:7900:7900"
     volumes:
-      - rewards-data:/app/data
-
-volumes:
-  rewards-data:
+      - /var/run/postgresql:/var/run/postgresql:ro
+      - ${LEDGER_KEY_FILE:?provide a protected credential file}:/run/secrets/ledger.key:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]

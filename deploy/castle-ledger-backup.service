@@ -1,0 +1,14 @@
+[Unit]
+Description=Encrypted Castle Ledger database backup
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/castle-ledger-backup
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/backups/castle-ledger
+LimitCORE=0

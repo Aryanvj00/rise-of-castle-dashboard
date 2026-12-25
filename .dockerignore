@@ -5,3 +5,9 @@ login.json
 *.har
 .env
 .git
+*.key
+*.pass
+*.dump
+*.gpg
+.env.*
+*.pem

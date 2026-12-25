@@ -1,6 +1,29 @@
+# Dependencies
 node_modules/
-dist/
-data/
-login.json
-*.har
+venv/
+.venv/
+
+# Secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Database and user data
+*.db
+*.sqlite
+*.sqlite3
+user_data/
+backups/
+logs/
+
+# Build files
+dist/
+build/
+.next/
+__pycache__/
+
+# System files
+.DS_Store

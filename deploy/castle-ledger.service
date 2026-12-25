@@ -1,0 +1,34 @@
+[Unit]
+Description=Castle Ledger
+Requires=postgresql.service
+After=postgresql.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=castleledger
+Group=castleledger
+WorkingDirectory=/opt/castle-ledger/current
+ExecStart=/usr/bin/node dist/server.js
+Environment=HOST=127.0.0.1 PORT=7901 PGDATABASE=castleledger NODE_ENV=production
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/castle-ledger/browser
+LoadCredential=ledger.key:/etc/castle-ledger/ledger.key
+Restart=on-failure
+RestartSec=4
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+StateDirectory=castle-ledger
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target
